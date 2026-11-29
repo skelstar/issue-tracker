@@ -16,7 +16,7 @@ import { STATUSES, nextTagColor, retagTicket, ticketUsesTag } from '../types';
 import * as api from '../api/client';
 import Swimlane, { SwimlaneHeader, LANE_DRAG_PREFIX, LANE_DROP_PREFIX, type Section, type CellDropData } from './Swimlane';
 import TicketCard from './TicketCard';
-import TicketDialog, { type TicketDraft } from './TicketDialog';
+import TicketDialog, { clearTicketDraft, type TicketDraft } from './TicketDialog';
 import TagDialog from './TagDialog';
 import ManageLabelsDialog from './ManageLabelsDialog';
 import DeleteConfirmDialog from './DeleteConfirmDialog';
@@ -278,6 +278,7 @@ export default function Board() {
   async function handleDeleteConfirm() {
     if (!ticketToDelete) return;
     await api.deleteTicket(ticketToDelete.id);
+    clearTicketDraft(ticketToDelete.id);
     setTickets(prev => prev.filter(t => t.id !== ticketToDelete.id));
     setTicketToDelete(null);
   }
