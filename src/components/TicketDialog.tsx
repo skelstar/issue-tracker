@@ -14,6 +14,40 @@ function imageFiles(data: DataTransfer): File[] {
   return Array.from(data.files).filter(f => f.type.startsWith('image/'));
 }
 
+/** Unsaved title and description edits, kept in localStorage until the ticket is saved. */
+interface LocalDraft {
+  title: string;
+  description: string;
+}
+
+const DRAFT_KEY_PREFIX = 'issue-tracker.draft.';
+// Images still uploading when the draft was written can't be finished later.
+const UPLOAD_PLACEHOLDER = /!\[Uploading image [^\]]*…\]\(\)\n?/g;
+
+function draftKey(ticketId: string | undefined): string {
+  return DRAFT_KEY_PREFIX + (ticketId ?? 'new');
+}
+
+function loadDraft(ticketId: string | undefined): LocalDraft | null {
+  try {
+    const raw = localStorage.getItem(draftKey(ticketId));
+    if (!raw) return null;
+    const draft = JSON.parse(raw);
+    return typeof draft?.title === 'string' && typeof draft?.description === 'string' ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDraft(ticketId: string | undefined, draft: LocalDraft) {
+  try { localStorage.setItem(draftKey(ticketId), JSON.stringify(draft)); } catch { /* storage unavailable: no draft */ }
+}
+
+/** Forget any unsaved edits for a ticket (or the new-ticket dialog when no id is given). */
+export function clearTicketDraft(ticketId: string | undefined) {
+  try { localStorage.removeItem(draftKey(ticketId)); } catch { /* storage unavailable */ }
+}
+
 export interface TicketDraft {
   title: string;
   description?: string;
@@ -37,8 +71,16 @@ interface Props {
 
 /** Create or edit a ticket. */
 export default function TicketDialog({ ticket, labels, epics, onClose, onSave, onCreateLabel, onDelete }: Props) {
-  const [title, setTitle] = useState(ticket?.title ?? '');
-  const [description, setDescription] = useState(ticket?.description ?? '');
+  const savedTitle = ticket?.title ?? '';
+  const savedDescription = ticket?.description ?? '';
+  // Edits left unsaved when the dialog was last closed for this ticket.
+  const [restoredDraft] = useState(() => {
+    const draft = loadDraft(ticket?.id);
+    return draft && (draft.title !== savedTitle || draft.description !== savedDescription) ? draft : null;
+  });
+  const [showRestored, setShowRestored] = useState(!!restoredDraft);
+  const [title, setTitle] = useState(restoredDraft?.title ?? savedTitle);
+  const [description, setDescription] = useState(restoredDraft?.description ?? savedDescription);
   const [priority, setPriority] = useState<Priority>(ticket?.priority ?? 3);
   const [type, setType] = useState<TicketType>(ticket?.type ?? 'task');
   const [status, setStatus] = useState<Status>(ticket?.status ?? 'todo');
@@ -47,7 +89,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
   const [saving, setSaving] = useState(false);
   // Existing tickets with a description open showing it rendered as Markdown;
   // clicking it switches to the editor.
-  const [editingDescription, setEditingDescription] = useState(!ticket?.description?.trim());
+  const [editingDescription, setEditingDescription] = useState(!ticket?.description?.trim() || !description.trim());
   const [uploading, setUploading] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Image from the description shown enlarged over the dialog.
@@ -86,6 +128,27 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
     });
   }
 
+  // Save title and description edits as they're made, so closing the dialog
+  // without saving doesn't lose them.
+  useEffect(() => {
+    const draft = { title, description: description.replace(UPLOAD_PLACEHOLDER, '') };
+    if (draft.title === savedTitle && draft.description === savedDescription) clearTicketDraft(ticket?.id);
+    else saveDraft(ticket?.id, draft);
+  }, [title, description, savedTitle, savedDescription, ticket?.id]);
+
+  function discardDraft() {
+    clearTicketDraft(ticket?.id);
+    setTitle(savedTitle);
+    setDescription(savedDescription);
+    setEditingDescription(!savedDescription.trim());
+    setShowRestored(false);
+  }
+
+  function handleCancel() {
+    clearTicketDraft(ticket?.id);
+    onClose();
+  }
+
   useEffect(() => {
     titleRef.current?.focus();
     titleRef.current?.select();
@@ -110,6 +173,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
     setSaving(true);
     try {
       await onSave({ title: title.trim(), description: description.trim() || undefined, status, priority, type, labelIds, epic });
+      clearTicketDraft(ticket?.id);
     } catch (err) {
       console.error('Failed to save ticket:', err);
       setSaving(false);
@@ -124,6 +188,12 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
           <button className="dialog-close" onClick={onClose} aria-label="Close">×</button>
         </div>
         <form onSubmit={handleSubmit}>
+          {showRestored && (
+            <div className="draft-notice">
+              <span>Restored your unsaved changes.</span>
+              <button type="button" className="draft-notice-discard" onClick={discardDraft}>Discard</button>
+            </div>
+          )}
           <div className="form-field">
             <label htmlFor="ticket-title">Title</label>
             <input
@@ -239,7 +309,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
                 Delete
               </button>
             )}
-            <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn-secondary" onClick={handleCancel}>Cancel</button>
             <button type="submit" className="btn-primary" disabled={!canSave}>
               {saving ? 'Saving…' : ticket ? 'Save' : 'Create'}
             </button>

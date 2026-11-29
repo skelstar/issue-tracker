@@ -816,6 +816,15 @@ body {
 
 .form-hint { margin-top: 4px; font-size: 12px; color: var(--text-muted); }
 .form-hint--error { color: #DC2626; }
+.draft-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 12px; padding: 6px 10px; border-radius: var(--radius);
+  font-size: 12px; color: var(--text-muted); background: var(--bg);
+}
+.draft-notice-discard {
+  border: none; background: none; padding: 0; font: inherit; color: inherit;
+  text-decoration: underline; cursor: pointer;
+}
 .markdown-preview input[type="checkbox"] { margin: 0 6px 0 0; }
 
 .form-field input:focus,
