@@ -54,8 +54,8 @@ export default function Board() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [activeTicket, setActiveTicket] = useState<Ticket | null>(null);
   const [activeLane, setActiveLane] = useState<Section | null>(null);
-  // 'new' = creating a ticket; a Ticket = editing that one.
-  const [ticketDialog, setTicketDialog] = useState<Ticket | 'new' | null>(null);
+  // The ticket being edited.
+  const [ticketDialog, setTicketDialog] = useState<Ticket | null>(null);
   const [ticketToDelete, setTicketToDelete] = useState<Ticket | null>(null);
   // tag undefined = creating a new label/epic.
   const [tagDialog, setTagDialog] = useState<{ kind: TagKind; tag?: Tag } | null>(null);
@@ -124,7 +124,8 @@ export default function Board() {
   const setTagsOf = (kind: TagKind) => (kind === 'label' ? setLabels : setEpics);
 
   // Sections: one per epic (in the user's order) plus "No epic" when it has tickets,
-  // or a single headerless section when ungrouped.
+  // or a single headerless section when ungrouped. A project with no epics still gets
+  // the "No epic" lane, so there are always cells whose "+" adds a ticket.
   const ticketsWithoutEpic = projectTickets.filter(t => !t.epicId || !epicsById.has(t.epicId));
   const sections: { section: Section; tickets: Ticket[] }[] = groupBy === 'none'
     ? [{
@@ -136,7 +137,7 @@ export default function Board() {
           section: { id: e.id, name: e.name, color: e.color, collapsed: !!e.collapsed, epicId: e.id, isEpic: true },
           tickets: projectTickets.filter(t => t.epicId === e.id),
         })),
-        ...(ticketsWithoutEpic.length > 0
+        ...(ticketsWithoutEpic.length > 0 || projectEpics.length === 0
           ? [{
               section: { id: NO_EPIC_ID, name: 'No epic', color: 'var(--border)', collapsed: noEpicCollapsed, epicId: null, isEpic: false },
               tickets: ticketsWithoutEpic,
@@ -224,18 +225,13 @@ export default function Board() {
       labelIds: draft.labelIds.filter(id => labels.some(l => l.id === id)),
       epicId: await resolveTagChoice('epic', draft.epic),
     };
-    if (ticketDialog === 'new') {
-      const ticket = await api.createTicket(activeProjectId, fields);
-      setTickets(prev => [...prev, ticket]);
-    } else {
-      const id = ticketDialog.id;
-      setTickets(prev => prev.map(t => (t.id === id ? { ...t, ...fields } : t)));
-      await api.updateTicket(id, fields);
-    }
+    const id = ticketDialog.id;
+    setTickets(prev => prev.map(t => (t.id === id ? { ...t, ...fields } : t)));
+    await api.updateTicket(id, fields);
     setTicketDialog(null);
   }
 
-  async function handleCellDoubleClick(section: Section, status: Status) {
+  async function handleAddTicket(section: Section, status: Status) {
     if (!activeProjectId) return;
     const ticket = await api.createTicket(activeProjectId, {
       title: 'New ticket',
@@ -443,11 +439,6 @@ export default function Board() {
                 <div className="empty-board">
                   <p>No tickets match the selected labels.</p>
                 </div>
-              ) : sections.length === 0 ? (
-                <div className="empty-board">
-                  <p>No tickets yet.</p>
-                  <p>Click <strong>+ Add Ticket</strong> to create one, or <strong>+ Add Epic</strong> to add a section.</p>
-                </div>
               ) : (
                 sections.map(({ section, tickets: sectionTickets }, index) => (
                   <Swimlane
@@ -457,18 +448,13 @@ export default function Board() {
                     tickets={sectionTickets}
                     headerless={groupBy === 'none'}
                     renderCard={renderCard}
-                    onCellDoubleClick={handleCellDoubleClick}
+                    onAddTicket={handleAddTicket}
                     onToggleCollapse={handleToggleCollapse}
                     onEdit={s => setTagDialog({ kind: 'epic', tag: epicsById.get(s.id) })}
                   />
                 ))
               )}
               <div className="board-add-row">
-                <div className="col-add">
-                  <button className="add-ticket-btn" onClick={e => { e.stopPropagation(); setTicketDialog('new'); }}>
-                    + Add Ticket
-                  </button>
-                </div>
                 <div className="col-add">
                   <button className="add-ticket-btn" onClick={e => { e.stopPropagation(); setTagDialog({ kind: 'epic' }); }}>
                     + Add Epic
@@ -499,8 +485,8 @@ export default function Board() {
 
       {ticketDialog && (
         <TicketDialog
-          key={ticketDialog === 'new' ? 'new' : ticketDialog.id}
-          ticket={ticketDialog === 'new' ? undefined : ticketDialog}
+          key={ticketDialog.id}
+          ticket={ticketDialog}
           labels={projectLabels}
           epics={projectEpics}
           onClose={() => setTicketDialog(null)}

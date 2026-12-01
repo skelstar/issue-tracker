@@ -24,11 +24,11 @@ const DRAFT_KEY_PREFIX = 'issue-tracker.draft.';
 // Images still uploading when the draft was written can't be finished later.
 const UPLOAD_PLACEHOLDER = /!\[Uploading image [^\]]*…\]\(\)\n?/g;
 
-function draftKey(ticketId: string | undefined): string {
-  return DRAFT_KEY_PREFIX + (ticketId ?? 'new');
+function draftKey(ticketId: string): string {
+  return DRAFT_KEY_PREFIX + ticketId;
 }
 
-function loadDraft(ticketId: string | undefined): LocalDraft | null {
+function loadDraft(ticketId: string): LocalDraft | null {
   try {
     const raw = localStorage.getItem(draftKey(ticketId));
     if (!raw) return null;
@@ -39,12 +39,12 @@ function loadDraft(ticketId: string | undefined): LocalDraft | null {
   }
 }
 
-function saveDraft(ticketId: string | undefined, draft: LocalDraft) {
+function saveDraft(ticketId: string, draft: LocalDraft) {
   try { localStorage.setItem(draftKey(ticketId), JSON.stringify(draft)); } catch { /* storage unavailable: no draft */ }
 }
 
-/** Forget any unsaved edits for a ticket (or the new-ticket dialog when no id is given). */
-export function clearTicketDraft(ticketId: string | undefined) {
+/** Forget any unsaved edits for a ticket. */
+export function clearTicketDraft(ticketId: string) {
   try { localStorage.removeItem(draftKey(ticketId)); } catch { /* storage unavailable */ }
 }
 
@@ -59,37 +59,37 @@ export interface TicketDraft {
 }
 
 interface Props {
-  /** The ticket being edited; omit to create a new one. */
-  ticket?: Ticket;
+  /** The ticket being edited. */
+  ticket: Ticket;
   labels: Tag[];
   epics: Tag[];
   onClose: () => void;
   onSave: (draft: TicketDraft) => Promise<void>;
   onCreateLabel: (name: string) => Promise<Tag>;
-  onDelete?: (ticket: Ticket) => void;
+  onDelete: (ticket: Ticket) => void;
 }
 
-/** Create or edit a ticket. */
+/** Edit a ticket. */
 export default function TicketDialog({ ticket, labels, epics, onClose, onSave, onCreateLabel, onDelete }: Props) {
-  const savedTitle = ticket?.title ?? '';
-  const savedDescription = ticket?.description ?? '';
+  const savedTitle = ticket.title;
+  const savedDescription = ticket.description ?? '';
   // Edits left unsaved when the dialog was last closed for this ticket.
   const [restoredDraft] = useState(() => {
-    const draft = loadDraft(ticket?.id);
+    const draft = loadDraft(ticket.id);
     return draft && (draft.title !== savedTitle || draft.description !== savedDescription) ? draft : null;
   });
   const [showRestored, setShowRestored] = useState(!!restoredDraft);
   const [title, setTitle] = useState(restoredDraft?.title ?? savedTitle);
   const [description, setDescription] = useState(restoredDraft?.description ?? savedDescription);
-  const [priority, setPriority] = useState<Priority>(ticket?.priority ?? 3);
-  const [type, setType] = useState<TicketType>(ticket?.type ?? 'task');
-  const [status, setStatus] = useState<Status>(ticket?.status ?? 'todo');
-  const [labelIds, setLabelIds] = useState<string[]>(ticket?.labelIds ?? []);
-  const [epic, setEpic] = useState(tagChoiceFor(ticket?.epicId));
+  const [priority, setPriority] = useState<Priority>(ticket.priority ?? 3);
+  const [type, setType] = useState<TicketType>(ticket.type ?? 'task');
+  const [status, setStatus] = useState<Status>(ticket.status);
+  const [labelIds, setLabelIds] = useState<string[]>(ticket.labelIds ?? []);
+  const [epic, setEpic] = useState(tagChoiceFor(ticket.epicId));
   const [saving, setSaving] = useState(false);
-  // Existing tickets with a description open showing it rendered as Markdown;
+  // A ticket with a description opens showing it rendered as Markdown;
   // clicking it switches to the editor.
-  const [editingDescription, setEditingDescription] = useState(!ticket?.description?.trim() || !description.trim());
+  const [editingDescription, setEditingDescription] = useState(!ticket.description?.trim() || !description.trim());
   const [uploading, setUploading] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Image from the description shown enlarged over the dialog.
@@ -132,12 +132,12 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
   // without saving doesn't lose them.
   useEffect(() => {
     const draft = { title, description: description.replace(UPLOAD_PLACEHOLDER, '') };
-    if (draft.title === savedTitle && draft.description === savedDescription) clearTicketDraft(ticket?.id);
-    else saveDraft(ticket?.id, draft);
-  }, [title, description, savedTitle, savedDescription, ticket?.id]);
+    if (draft.title === savedTitle && draft.description === savedDescription) clearTicketDraft(ticket.id);
+    else saveDraft(ticket.id, draft);
+  }, [title, description, savedTitle, savedDescription, ticket.id]);
 
   function discardDraft() {
-    clearTicketDraft(ticket?.id);
+    clearTicketDraft(ticket.id);
     setTitle(savedTitle);
     setDescription(savedDescription);
     setEditingDescription(!savedDescription.trim());
@@ -145,7 +145,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
   }
 
   function handleCancel() {
-    clearTicketDraft(ticket?.id);
+    clearTicketDraft(ticket.id);
     onClose();
   }
 
@@ -173,7 +173,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
     setSaving(true);
     try {
       await onSave({ title: title.trim(), description: description.trim() || undefined, status, priority, type, labelIds, epic });
-      clearTicketDraft(ticket?.id);
+      clearTicketDraft(ticket.id);
     } catch (err) {
       console.error('Failed to save ticket:', err);
       setSaving(false);
@@ -184,7 +184,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog" onClick={e => e.stopPropagation()}>
         <div className="dialog-header">
-          <h2>{ticket ? 'Edit Ticket' : 'Create Ticket'}</h2>
+          <h2>Edit Ticket</h2>
           <button className="dialog-close" onClick={onClose} aria-label="Close">×</button>
         </div>
         <form onSubmit={handleSubmit}>
@@ -248,16 +248,16 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
                   e.preventDefault();
                   insertImages(files);
                 }}
-                onBlur={() => { if (ticket && description.trim() && uploading === 0) setEditingDescription(false); }}
+                onBlur={() => { if (description.trim() && uploading === 0) setEditingDescription(false); }}
                 onKeyDown={e => {
-                  if (e.key === 'Escape' && ticket && description.trim()) {
+                  if (e.key === 'Escape' && description.trim()) {
                     e.stopPropagation();
                     setEditingDescription(false);
                   }
                 }}
-                autoFocus={!!ticket?.description?.trim()}
+                autoFocus={!!ticket.description?.trim()}
                 placeholder="Add more detail… (Markdown supported; paste or drop images)"
-                rows={ticket ? 6 : 3}
+                rows={6}
               />
             ) : (
               <div
@@ -295,23 +295,19 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
           </div>
           <TagPicker kind="epic" id="ticket-epic" tags={epics} choice={epic} onChange={setEpic} />
           <LabelPicker labels={labels} selected={labelIds} onChange={setLabelIds} onCreate={onCreateLabel} />
-          {ticket && (
-            <div className="form-field">
-              <label htmlFor="ticket-status">Status</label>
-              <select id="ticket-status" value={status} onChange={e => setStatus(e.target.value as Status)}>
-                {STATUSES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
-              </select>
-            </div>
-          )}
+          <div className="form-field">
+            <label htmlFor="ticket-status">Status</label>
+            <select id="ticket-status" value={status} onChange={e => setStatus(e.target.value as Status)}>
+              {STATUSES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </select>
+          </div>
           <div className="dialog-actions">
-            {ticket && onDelete && (
-              <button type="button" className="btn-danger dialog-actions-left" onClick={() => onDelete(ticket)}>
-                Delete
-              </button>
-            )}
+            <button type="button" className="btn-danger dialog-actions-left" onClick={() => onDelete(ticket)}>
+              Delete
+            </button>
             <button type="button" className="btn-secondary" onClick={handleCancel}>Cancel</button>
             <button type="submit" className="btn-primary" disabled={!canSave}>
-              {saving ? 'Saving…' : ticket ? 'Save' : 'Create'}
+              {saving ? 'Saving…' : 'Save'}
             </button>
           </div>
         </form>

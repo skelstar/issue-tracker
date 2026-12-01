@@ -406,6 +406,28 @@ body {
   gap: 6px;
 }
 
+/* "+" at the bottom of each cell: adds a ticket to that lane and status. */
+.cell-add-btn {
+  flex-shrink: 0;
+  width: 100%;
+  height: 24px;
+  background: none;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.cell-add-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #EDEAF8;
+}
+
 .swimlane-cell.drag-over {
   background: #EDEAF8;
 }
@@ -563,7 +585,7 @@ body {
   color: var(--text);
 }
 
-/* Add ticket row inside board body */
+/* "+ Add Epic" row at the bottom of the board body */
 .board-add-row {
   display: grid;
   grid-template-columns: repeat(var(--status-count), 1fr);
