@@ -31,7 +31,6 @@ export default function TicketCard({ ticket, labels, epic, isDragOverlay = false
         isDragOverlay ? 'overlay' : '',
       ].filter(Boolean).join(' ')}
       onClick={e => { e.stopPropagation(); if (!isDragOverlay) onEdit?.(); }}
-      onDoubleClick={e => e.stopPropagation()}
       {...listeners}
       {...attributes}
     >

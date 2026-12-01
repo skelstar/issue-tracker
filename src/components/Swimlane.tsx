@@ -33,18 +33,32 @@ interface CellProps {
   status: Status;
   tickets: Ticket[];
   renderCard: (ticket: Ticket) => ReactNode;
-  onDoubleClick: () => void;
+  onAdd: () => void;
 }
 
-function DroppableCell({ section, status, tickets, renderCard, onDoubleClick }: CellProps) {
+function DroppableCell({ section, status, tickets, renderCard, onAdd }: CellProps) {
   const data: CellDropData = { type: 'cell', epicId: section.epicId, status };
   const { setNodeRef, isOver } = useDroppable({ id: `cell:${section.id}:${status}`, data });
 
   const cards = [...tickets].sort((a, b) => (a.priority ?? 4) - (b.priority ?? 4)).map(renderCard);
+  const statusLabel = STATUSES.find(s => s.id === status)?.label ?? status;
+  const content = (
+    <>
+      {cards}
+      <button
+        className="cell-add-btn"
+        onClick={e => { e.stopPropagation(); onAdd(); }}
+        title="Add ticket"
+        aria-label={`Add ticket to ${statusLabel}${section.isEpic ? ` in ${section.name}` : ''}`}
+      >
+        +
+      </button>
+    </>
+  );
 
   return (
-    <div ref={setNodeRef} className={`swimlane-cell swimlane-cell--${status}${isOver ? ' drag-over' : ''}`} onDoubleClick={onDoubleClick}>
-      {status === 'done' ? <div className="swimlane-cell-scroll">{cards}</div> : cards}
+    <div ref={setNodeRef} className={`swimlane-cell swimlane-cell--${status}${isOver ? ' drag-over' : ''}`}>
+      {status === 'done' ? <div className="swimlane-cell-scroll">{content}</div> : content}
     </div>
   );
 }
@@ -103,12 +117,12 @@ interface Props {
   /** Ungrouped view: no header, just the cells. */
   headerless?: boolean;
   renderCard: (ticket: Ticket) => ReactNode;
-  onCellDoubleClick: (section: Section, status: Status) => void;
+  onAddTicket: (section: Section, status: Status) => void;
   onToggleCollapse: (section: Section) => void;
   onEdit: (section: Section) => void;
 }
 
-export default function Swimlane({ section, index, tickets, headerless, renderCard, onCellDoubleClick, onToggleCollapse, onEdit }: Props) {
+export default function Swimlane({ section, index, tickets, headerless, renderCard, onAddTicket, onToggleCollapse, onEdit }: Props) {
   const reorderable = section.isEpic && !headerless;
   const collapsed = section.collapsed && !headerless;
 
@@ -139,7 +153,7 @@ export default function Swimlane({ section, index, tickets, headerless, renderCa
           section={section}
           count={tickets.length}
           onToggleCollapse={() => onToggleCollapse(section)}
-          onAdd={() => onCellDoubleClick(section, 'todo')}
+          onAdd={() => onAddTicket(section, 'todo')}
           onEdit={() => onEdit(section)}
           headerRef={drag.setNodeRef}
           handleRef={drag.setActivatorNodeRef}
@@ -155,7 +169,7 @@ export default function Swimlane({ section, index, tickets, headerless, renderCa
               status={status.id}
               tickets={tickets.filter(t => t.status === status.id)}
               renderCard={renderCard}
-              onDoubleClick={() => onCellDoubleClick(section, status.id)}
+              onAdd={() => onAddTicket(section, status.id)}
             />
           ))}
         </div>
