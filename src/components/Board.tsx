@@ -45,8 +45,15 @@ function loadGroupBy(): GroupBy {
 }
 
 const NO_EPIC_ID = '__no-epic__';
+// Signed out: nothing can be dragged.
+const NO_SENSORS: ReturnType<typeof useSensors> = [];
 
-export default function Board() {
+interface Props {
+  /** Signed out, the board is read-only: no adding, editing, dragging or deleting. */
+  canEdit: boolean;
+}
+
+export default function Board({ canEdit }: Props) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [labels, setLabels] = useState<Tag[]>([]);
@@ -173,7 +180,8 @@ export default function Board() {
     if (!section.isEpic) { setNoEpicCollapsed(c => !c); return; }
     const collapsed = !section.collapsed;
     setEpics(prev => prev.map(e => (e.id === section.id ? { ...e, collapsed } : e)));
-    await api.updateTag('epic', section.id, { collapsed });
+    // Viewers can collapse lanes for themselves, but it isn't saved.
+    if (canEdit) await api.updateTag('epic', section.id, { collapsed });
   }
 
   async function handleDragEnd(event: DragEndEvent) {
@@ -329,7 +337,7 @@ export default function Board() {
 
   return (
     <DndContext
-      sensors={sensors}
+      sensors={canEdit ? sensors : NO_SENSORS}
       collisionDetection={collisionDetection}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
@@ -348,7 +356,7 @@ export default function Board() {
             </button>
           ))}
 
-          {addingProject ? (
+          {!canEdit ? null : addingProject ? (
             <form
               className="project-tab-new-form"
               onSubmit={e => { e.preventDefault(); handleCreateProject(); }}
@@ -385,7 +393,7 @@ export default function Board() {
                     </button>
                   ))}
                 </div>
-                <button className="export-btn" onClick={() => setLabelsOpen(true)}>Labels</button>
+                {canEdit && <button className="export-btn" onClick={() => setLabelsOpen(true)}>Labels</button>}
               </>
             )}
             <button className="export-btn" onClick={handleExport}>Export JSON</button>
@@ -395,7 +403,7 @@ export default function Board() {
         {activeProjectId === null ? (
           <div className="empty-board">
             <p>No projects yet.</p>
-            <p>Click <strong>+ New Project</strong> to get started.</p>
+            {canEdit && <p>Click <strong>+ New Project</strong> to get started.</p>}
           </div>
         ) : (
           <>
@@ -447,6 +455,7 @@ export default function Board() {
                     index={index}
                     tickets={sectionTickets}
                     headerless={groupBy === 'none'}
+                    canEdit={canEdit}
                     renderCard={renderCard}
                     onAddTicket={handleAddTicket}
                     onToggleCollapse={handleToggleCollapse}
@@ -454,13 +463,13 @@ export default function Board() {
                   />
                 ))
               )}
-              <div className="board-add-row">
+              {canEdit && <div className="board-add-row">
                 <div className="col-add">
                   <button className="add-ticket-btn" onClick={e => { e.stopPropagation(); setTagDialog({ kind: 'epic' }); }}>
                     + Add Epic
                   </button>
                 </div>
-              </div>
+              </div>}
             </div>
           </>
         )}
@@ -493,6 +502,7 @@ export default function Board() {
           onSave={handleTicketSave}
           onCreateLabel={name => createTag('label', name)}
           onDelete={handleEditDelete}
+          readOnly={!canEdit}
         />
       )}
 

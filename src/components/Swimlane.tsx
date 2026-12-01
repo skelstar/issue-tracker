@@ -33,7 +33,8 @@ interface CellProps {
   status: Status;
   tickets: Ticket[];
   renderCard: (ticket: Ticket) => ReactNode;
-  onAdd: () => void;
+  /** Omitted when signed out: no "+" button. */
+  onAdd?: () => void;
 }
 
 function DroppableCell({ section, status, tickets, renderCard, onAdd }: CellProps) {
@@ -45,14 +46,14 @@ function DroppableCell({ section, status, tickets, renderCard, onAdd }: CellProp
   const content = (
     <>
       {cards}
-      <button
+      {onAdd && <button
         className="cell-add-btn"
         onClick={e => { e.stopPropagation(); onAdd(); }}
         title="Add ticket"
         aria-label={`Add ticket to ${statusLabel}${section.isEpic ? ` in ${section.name}` : ''}`}
       >
         +
-      </button>
+      </button>}
     </>
   );
 
@@ -67,6 +68,8 @@ interface HeaderProps {
   section: Section;
   count: number;
   isOverlay?: boolean;
+  /** Signed out: no reorder grip, "+" or edit button. */
+  readOnly?: boolean;
   onToggleCollapse?: () => void;
   onAdd?: () => void;
   onEdit?: () => void;
@@ -75,10 +78,10 @@ interface HeaderProps {
   headerRef?: (el: HTMLElement | null) => void;
 }
 
-export function SwimlaneHeader({ section, count, isOverlay, onToggleCollapse, onAdd, onEdit, dragHandle, handleRef, headerRef }: HeaderProps) {
+export function SwimlaneHeader({ section, count, isOverlay, readOnly, onToggleCollapse, onAdd, onEdit, dragHandle, handleRef, headerRef }: HeaderProps) {
   return (
     <div ref={headerRef} className={`swimlane-header${isOverlay ? ' overlay' : ''}${section.isEpic ? '' : ' swimlane-header--none'}`} style={{ borderLeftColor: section.color }}>
-      {section.isEpic ? (
+      {section.isEpic && !readOnly ? (
         <button
           ref={handleRef}
           className="swimlane-grip"
@@ -102,8 +105,10 @@ export function SwimlaneHeader({ section, count, isOverlay, onToggleCollapse, on
         <span className="swimlane-name">{section.name}</span>
       </button>
       <span className="swimlane-count">{count}</span>
-      <button className="swimlane-add-btn" onClick={onAdd} title="Add ticket" aria-label={`Add ticket to ${section.name}`}>+</button>
-      {section.isEpic && (
+      {!readOnly && (
+        <button className="swimlane-add-btn" onClick={onAdd} title="Add ticket" aria-label={`Add ticket to ${section.name}`}>+</button>
+      )}
+      {section.isEpic && !readOnly && (
         <button className="swimlane-add-btn swimlane-edit-btn" onClick={onEdit} title="Edit epic" aria-label={`Edit epic ${section.name}`}>✎</button>
       )}
     </div>
@@ -116,14 +121,15 @@ interface Props {
   tickets: Ticket[];
   /** Ungrouped view: no header, just the cells. */
   headerless?: boolean;
+  canEdit: boolean;
   renderCard: (ticket: Ticket) => ReactNode;
   onAddTicket: (section: Section, status: Status) => void;
   onToggleCollapse: (section: Section) => void;
   onEdit: (section: Section) => void;
 }
 
-export default function Swimlane({ section, index, tickets, headerless, renderCard, onAddTicket, onToggleCollapse, onEdit }: Props) {
-  const reorderable = section.isEpic && !headerless;
+export default function Swimlane({ section, index, tickets, headerless, canEdit, renderCard, onAddTicket, onToggleCollapse, onEdit }: Props) {
+  const reorderable = section.isEpic && !headerless && canEdit;
   const collapsed = section.collapsed && !headerless;
 
   const drag = useDraggable({
@@ -152,6 +158,7 @@ export default function Swimlane({ section, index, tickets, headerless, renderCa
         <SwimlaneHeader
           section={section}
           count={tickets.length}
+          readOnly={!canEdit}
           onToggleCollapse={() => onToggleCollapse(section)}
           onAdd={() => onAddTicket(section, 'todo')}
           onEdit={() => onEdit(section)}
@@ -169,7 +176,7 @@ export default function Swimlane({ section, index, tickets, headerless, renderCa
               status={status.id}
               tickets={tickets.filter(t => t.status === status.id)}
               renderCard={renderCard}
-              onAdd={() => onAddTicket(section, status.id)}
+              onAdd={canEdit ? () => onAddTicket(section, status.id) : undefined}
             />
           ))}
         </div>

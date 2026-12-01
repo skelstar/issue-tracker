@@ -57,6 +57,67 @@ body {
   letter-spacing: -0.01em;
 }
 
+.app-header-auth {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.app-header-email {
+  opacity: 0.8;
+}
+
+.app-header-btn {
+  padding: 5px 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.5);
+  border-radius: var(--radius);
+  background: none;
+  color: white;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.app-header-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: white;
+}
+
+/* Shown when a sign-in comes back without signing in. */
+.auth-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 24px;
+  background: #FFF4E5;
+  color: var(--text);
+  font-size: 13px;
+  border-bottom: 1px solid #F5D9B0;
+}
+
+.auth-notice-close {
+  margin-left: auto;
+  background: none;
+  border: none;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+/* Wraps the ticket dialog's fields so read-only mode can disable them all at once. */
+.dialog-fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: contents;
+}
+
 .app-main {
   flex: 1;
   /* No top padding: sticky children stick inside the scroll container's
