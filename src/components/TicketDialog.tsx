@@ -67,14 +67,17 @@ interface Props {
   onSave: (draft: TicketDraft) => Promise<void>;
   onCreateLabel: (name: string) => Promise<Tag>;
   onDelete: (ticket: Ticket) => void;
+  /** Signed out: show the ticket without letting it be changed. */
+  readOnly?: boolean;
 }
 
-/** Edit a ticket. */
-export default function TicketDialog({ ticket, labels, epics, onClose, onSave, onCreateLabel, onDelete }: Props) {
+/** Edit a ticket, or just show it when read-only. */
+export default function TicketDialog({ ticket, labels, epics, onClose, onSave, onCreateLabel, onDelete, readOnly = false }: Props) {
   const savedTitle = ticket.title;
   const savedDescription = ticket.description ?? '';
   // Edits left unsaved when the dialog was last closed for this ticket.
   const [restoredDraft] = useState(() => {
+    if (readOnly) return null;
     const draft = loadDraft(ticket.id);
     return draft && (draft.title !== savedTitle || draft.description !== savedDescription) ? draft : null;
   });
@@ -89,7 +92,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
   const [saving, setSaving] = useState(false);
   // A ticket with a description opens showing it rendered as Markdown;
   // clicking it switches to the editor.
-  const [editingDescription, setEditingDescription] = useState(!ticket.description?.trim() || !description.trim());
+  const [editingDescription, setEditingDescription] = useState(!readOnly && (!ticket.description?.trim() || !description.trim()));
   const [uploading, setUploading] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Image from the description shown enlarged over the dialog.
@@ -131,10 +134,11 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
   // Save title and description edits as they're made, so closing the dialog
   // without saving doesn't lose them.
   useEffect(() => {
+    if (readOnly) return;
     const draft = { title, description: description.replace(UPLOAD_PLACEHOLDER, '') };
     if (draft.title === savedTitle && draft.description === savedDescription) clearTicketDraft(ticket.id);
     else saveDraft(ticket.id, draft);
-  }, [title, description, savedTitle, savedDescription, ticket.id]);
+  }, [title, description, savedTitle, savedDescription, ticket.id, readOnly]);
 
   function discardDraft() {
     clearTicketDraft(ticket.id);
@@ -150,9 +154,10 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
   }
 
   useEffect(() => {
+    if (readOnly) return;
     titleRef.current?.focus();
     titleRef.current?.select();
-  }, []);
+  }, [readOnly]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -165,7 +170,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, zoomedImage]);
 
-  const canSave = !saving && uploading === 0 && !!title.trim() && isTagChoiceValid(epic, epics);
+  const canSave = !readOnly && !saving && uploading === 0 && !!title.trim() && isTagChoiceValid(epic, epics);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -184,7 +189,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog" onClick={e => e.stopPropagation()}>
         <div className="dialog-header">
-          <h2>Edit Ticket</h2>
+          <h2>{readOnly ? 'Ticket' : 'Edit Ticket'}</h2>
           <button className="dialog-close" onClick={onClose} aria-label="Close">×</button>
         </div>
         <form onSubmit={handleSubmit}>
@@ -194,6 +199,8 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
               <button type="button" className="draft-notice-discard" onClick={discardDraft}>Discard</button>
             </div>
           )}
+          {/* Disables every field when read-only; links and images in the description still work. */}
+          <fieldset className="dialog-fieldset" disabled={readOnly}>
           <div className="form-field">
             <label htmlFor="ticket-title">Title</label>
             <input
@@ -228,7 +235,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
           </div>
           </div>
           <div className="form-field">
-            <label htmlFor="ticket-description">Description <span className="form-label-optional">(optional)</span></label>
+            <label htmlFor="ticket-description">Description {!readOnly && <span className="form-label-optional">(optional)</span>}</label>
             {editingDescription ? (
               <textarea
                 id="ticket-description"
@@ -262,9 +269,9 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
             ) : (
               <div
                 className="markdown-preview"
-                role="button"
-                tabIndex={0}
-                title="Click to edit"
+                role={readOnly ? undefined : 'button'}
+                tabIndex={readOnly ? undefined : 0}
+                title={readOnly ? undefined : 'Click to edit'}
                 onClick={e => {
                   // Let links inside the description open normally.
                   const target = e.target as HTMLElement;
@@ -273,10 +280,10 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
                     setZoomedImage({ src: target.src, alt: target.alt });
                     return;
                   }
-                  setEditingDescription(true);
+                  if (!readOnly) setEditingDescription(true);
                 }}
                 onKeyDown={e => {
-                  if (e.key === 'Enter' && e.target === e.currentTarget) {
+                  if (!readOnly && e.key === 'Enter' && e.target === e.currentTarget) {
                     e.preventDefault();
                     setEditingDescription(true);
                   }
@@ -286,7 +293,7 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
                   remarkPlugins={[remarkGfm]}
                   components={{ a: props => <a {...props} target="_blank" rel="noreferrer" /> }}
                 >
-                  {description}
+                  {description || '_No description_'}
                 </Markdown>
               </div>
             )}
@@ -301,14 +308,21 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
               {STATUSES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
             </select>
           </div>
+          </fieldset>
           <div className="dialog-actions">
-            <button type="button" className="btn-danger dialog-actions-left" onClick={() => onDelete(ticket)}>
-              Delete
-            </button>
-            <button type="button" className="btn-secondary" onClick={handleCancel}>Cancel</button>
-            <button type="submit" className="btn-primary" disabled={!canSave}>
-              {saving ? 'Saving…' : 'Save'}
-            </button>
+            {readOnly ? (
+              <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+            ) : (
+              <>
+                <button type="button" className="btn-danger dialog-actions-left" onClick={() => onDelete(ticket)}>
+                  Delete
+                </button>
+                <button type="button" className="btn-secondary" onClick={handleCancel}>Cancel</button>
+                <button type="submit" className="btn-primary" disabled={!canSave}>
+                  {saving ? 'Saving…' : 'Save'}
+                </button>
+              </>
+            )}
           </div>
         </form>
       </div>

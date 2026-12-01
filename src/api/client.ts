@@ -68,3 +68,29 @@ export async function uploadImage(file: Blob): Promise<string> {
 export async function deleteTicket(id: string): Promise<void> {
   await json(await fetch(`${BASE}/tickets/${id}`, { method: 'DELETE' }));
 }
+
+export interface AuthState {
+  canEdit: boolean;
+  /** The signed-in editor's Google account, if any. */
+  email: string | null;
+  /** For Google's sign-in button; null when sign-in isn't set up (or auth is off for local development). */
+  googleClientId: string | null;
+}
+
+export async function fetchAuth(): Promise<AuthState> {
+  return json(await fetch(`${BASE}/auth/me`));
+}
+
+/** Why a sign-in didn't sign in. */
+export type SignInResult = 'ok' | 'denied' | 'failed';
+
+/** Hands the server the ID token from Google's button; it sets the session cookie if the account may edit. */
+export async function signInWithGoogle(credential: string): Promise<SignInResult> {
+  const r = await fetch(`${BASE}/auth/google`, send('POST', { credential }));
+  if (r.ok) return 'ok';
+  return r.status === 403 ? 'denied' : 'failed';
+}
+
+export async function signOut(): Promise<void> {
+  await json(await fetch(`${BASE}/auth/logout`, { method: 'POST' }));
+}

@@ -3,6 +3,7 @@ import cors from 'cors';
 import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import { registerAuthRoutes, requireEditorForWrites } from './auth';
 
 const app = express();
 const PORT = 3001;
@@ -15,6 +16,9 @@ const EPICS_FILE = path.join(DATA_DIR, 'epics.json');
 
 app.use(cors());
 app.use(express.json());
+// Everyone can read; only a signed-in editor can change anything (see auth.ts).
+app.use('/api', requireEditorForWrites);
+registerAuthRoutes(app);
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(TICKETS_FILE)) fs.writeFileSync(TICKETS_FILE, '[]');

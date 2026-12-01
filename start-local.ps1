@@ -31,5 +31,8 @@ Start-Job {
     Start-Process 'http://localhost:3000'
 } | Out-Null
 
+# No Google sign-in locally: anyone can edit. Remove this line to try the read-only board.
+$env:AUTH_DISABLED = 'true'
+
 Write-Host 'Starting app at http://localhost:3000 (Ctrl+C to stop)' -ForegroundColor Green
 npm run dev
