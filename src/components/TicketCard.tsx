@@ -27,6 +27,7 @@ export default function TicketCard({ ticket, labels, epic, isDragOverlay = false
       style={{ transform: CSS.Translate.toString(transform) }}
       className={[
         'ticket-card',
+        ticket.type === 'bug' ? 'ticket-card--bug' : '',
         isDragging ? 'dragging' : '',
         isDragOverlay ? 'overlay' : '',
       ].filter(Boolean).join(' ')}
