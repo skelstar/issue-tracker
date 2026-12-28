@@ -9,6 +9,8 @@ interface Props {
   labels: Tag[];
   /** Shown only in the ungrouped view, where the section doesn't already say it. */
   epic?: Tag;
+  /** Shown only in search results, which mix projects. */
+  projectName?: string;
   isDragOverlay?: boolean;
   /** Labels currently used as a board filter, highlighted on the card. */
   activeLabelIds?: string[];
@@ -16,7 +18,7 @@ interface Props {
   onLabelClick?: (label: Tag) => void;
 }
 
-export default function TicketCard({ ticket, labels, epic, isDragOverlay = false, activeLabelIds = [], onEdit, onLabelClick }: Props) {
+export default function TicketCard({ ticket, labels, epic, projectName, isDragOverlay = false, activeLabelIds = [], onEdit, onLabelClick }: Props) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: ticket.id,
   });
@@ -35,6 +37,7 @@ export default function TicketCard({ ticket, labels, epic, isDragOverlay = false
       {...listeners}
       {...attributes}
     >
+      {projectName && <div className="ticket-project">{projectName}</div>}
       <div className="ticket-header">
         <span className="ticket-title">{ticket.title}</span>
         <PriorityIcon priority={ticket.priority} />
