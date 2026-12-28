@@ -14,6 +14,7 @@ import {
 import type { Ticket, Tag, TagKind, Project, Status } from '../types';
 import { STATUSES, nextTagColor, retagTicket, ticketUsesTag } from '../types';
 import * as api from '../api/client';
+import { searchTerms, ticketMatches } from '../search';
 import Swimlane, { SwimlaneHeader, LANE_DRAG_PREFIX, LANE_DROP_PREFIX, type Section, type CellDropData } from './Swimlane';
 import TicketCard from './TicketCard';
 import TicketDialog, { clearTicketDraft, type TicketDraft } from './TicketDialog';
@@ -71,6 +72,7 @@ export default function Board({ canEdit }: Props) {
   const [noEpicCollapsed, setNoEpicCollapsed] = useState(false);
   // Label ids to filter on; a ticket shows if it has any of them. Empty = no filter.
   const [labelFilter, setLabelFilter] = useState<string[]>([]);
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [addingProject, setAddingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
@@ -115,34 +117,44 @@ export default function Board({ canEdit }: Props) {
     try { localStorage.setItem(GROUP_BY_KEY, value); } catch { /* storage unavailable: just don't remember */ }
   }
 
+  const terms = searchTerms(search);
+  // A search covers every project; otherwise the board shows the active one.
+  const searching = terms.length > 0;
   const projectLabels = labels.filter(l => l.projectId === activeProjectId);
-  // Ignore filter ids for labels that were deleted or belong to another project.
-  const activeFilter = labelFilter.filter(id => projectLabels.some(l => l.id === id));
-  const projectTickets = tickets.filter(t =>
-    t.projectId === activeProjectId &&
-    (activeFilter.length === 0 || activeFilter.some(id => t.labelIds?.includes(id)))
+  const filterLabels = searching ? labels.filter(l => projects.some(p => p.id === l.projectId)) : projectLabels;
+  // Ignore filter ids for labels that were deleted or aren't on offer.
+  const activeFilter = labelFilter.filter(id => filterLabels.some(l => l.id === id));
+  const projectName = (id: string | null) => projects.find(p => p.id === id)?.name;
+  // The tickets on show: those that pass both the label filter and the search.
+  const shownTickets = tickets.filter(t =>
+    (searching || t.projectId === activeProjectId) &&
+    (activeFilter.length === 0 || activeFilter.some(id => t.labelIds?.includes(id))) &&
+    ticketMatches(t, terms)
   );
   const projectEpics = epics.filter(e => e.projectId === activeProjectId);
   // A ticket's labels, in the project's label order (ignoring any that no longer exist).
   const labelsOf = (ticket: Ticket) => labels.filter(l => ticket.labelIds?.includes(l.id));
-  const epicsById = new Map(projectEpics.map(e => [e.id, e]));
+  const epicsById = new Map(epics.map(e => [e.id, e]));
 
   const tagsOf = (kind: TagKind) => (kind === 'label' ? projectLabels : projectEpics);
   const setTagsOf = (kind: TagKind) => (kind === 'label' ? setLabels : setEpics);
 
+  // Search results mix projects, so they're never split into epics.
+  const ungrouped = searching || groupBy === 'none';
+
   // Sections: one per epic (in the user's order) plus "No epic" when it has tickets,
   // or a single headerless section when ungrouped. A project with no epics still gets
   // the "No epic" lane, so there are always cells whose "+" adds a ticket.
-  const ticketsWithoutEpic = projectTickets.filter(t => !t.epicId || !epicsById.has(t.epicId));
-  const sections: { section: Section; tickets: Ticket[] }[] = groupBy === 'none'
+  const ticketsWithoutEpic = shownTickets.filter(t => !t.epicId || !projectEpics.some(e => e.id === t.epicId));
+  const sections: { section: Section; tickets: Ticket[] }[] = ungrouped
     ? [{
         section: { id: 'all', name: 'All tickets', color: 'transparent', collapsed: false, epicId: undefined, isEpic: false },
-        tickets: projectTickets,
+        tickets: shownTickets,
       }]
     : [
         ...projectEpics.map(e => ({
           section: { id: e.id, name: e.name, color: e.color, collapsed: !!e.collapsed, epicId: e.id, isEpic: true },
-          tickets: projectTickets.filter(t => t.epicId === e.id),
+          tickets: shownTickets.filter(t => t.epicId === e.id),
         })),
         ...(ticketsWithoutEpic.length > 0 || projectEpics.length === 0
           ? [{
@@ -208,16 +220,20 @@ export default function Board({ canEdit }: Props) {
     await api.updateTicket(ticket.id, updates);
   }
 
-  async function createTag(kind: TagKind, name: string, color = nextTagColor(tagsOf(kind))): Promise<Tag> {
-    if (!activeProjectId) throw new Error('No active project');
-    const tag = await api.createTag(kind, name, color, activeProjectId);
+  /** The labels or epics belonging to one project. */
+  const projectTags = (kind: TagKind, projectId: string) =>
+    (kind === 'label' ? labels : epics).filter(t => t.projectId === projectId);
+
+  async function createTag(kind: TagKind, name: string, color?: string, projectId = activeProjectId): Promise<Tag> {
+    if (!projectId) throw new Error('No active project');
+    const tag = await api.createTag(kind, name, color ?? nextTagColor(projectTags(kind, projectId)), projectId);
     setTagsOf(kind)(prev => [...prev, tag]);
     return tag;
   }
 
   /** Turns a picker choice into a tag id, creating the tag if the user asked for a new one. */
-  async function resolveTagChoice(kind: TagKind, choice: TagChoice): Promise<string | null> {
-    if (choice.value === NEW_TAG) return (await createTag(kind, choice.newName.trim())).id;
+  async function resolveTagChoice(kind: TagKind, choice: TagChoice, projectId: string): Promise<string | null> {
+    if (choice.value === NEW_TAG) return (await createTag(kind, choice.newName.trim(), undefined, projectId)).id;
     return choice.value || null;
   }
 
@@ -231,7 +247,7 @@ export default function Board({ canEdit }: Props) {
       type: draft.type,
       // Drop any label deleted while the dialog was open.
       labelIds: draft.labelIds.filter(id => labels.some(l => l.id === id)),
-      epicId: await resolveTagChoice('epic', draft.epic),
+      epicId: await resolveTagChoice('epic', draft.epic, ticketDialog.projectId),
     };
     const id = ticketDialog.id;
     setTickets(prev => prev.map(t => (t.id === id ? { ...t, ...fields } : t)));
@@ -319,7 +335,8 @@ export default function Board({ canEdit }: Props) {
         key={ticket.id}
         ticket={ticket}
         labels={labelsOf(ticket)}
-        epic={groupBy === 'none' && ticket.epicId ? epicsById.get(ticket.epicId) : undefined}
+        epic={ungrouped && ticket.epicId ? epicsById.get(ticket.epicId) : undefined}
+        projectName={searching ? projectName(ticket.projectId) : undefined}
         activeLabelIds={activeFilter}
         onEdit={() => setTicketDialog(ticket)}
         onLabelClick={label => toggleLabelFilter(label.id)}
@@ -349,8 +366,8 @@ export default function Board({ canEdit }: Props) {
           {projects.map(p => (
             <button
               key={p.id}
-              className={`project-tab${p.id === activeProjectId ? ' active' : ''}`}
-              onClick={() => { setActiveProjectId(p.id); setTicketDialog(null); setLabelFilter([]); }}
+              className={`project-tab${!searching && p.id === activeProjectId ? ' active' : ''}`}
+              onClick={() => { setActiveProjectId(p.id); setTicketDialog(null); setLabelFilter([]); setSearch(''); }}
             >
               {p.name}
             </button>
@@ -380,7 +397,7 @@ export default function Board({ canEdit }: Props) {
           <div className="board-toolbar">
             {activeProjectId && (
               <>
-                <div className="segmented" role="group" aria-label="Group by">
+                {!searching && <div className="segmented" role="group" aria-label="Group by">
                   <span className="segmented-label">Group by</span>
                   {(['epic', 'none'] as const).map(value => (
                     <button
@@ -392,8 +409,8 @@ export default function Board({ canEdit }: Props) {
                       {value === 'epic' ? 'Epic' : 'None'}
                     </button>
                   ))}
-                </div>
-                {canEdit && <button className="export-btn" onClick={() => setLabelsOpen(true)}>Labels</button>}
+                </div>}
+                {canEdit && !searching && <button className="export-btn" onClick={() => setLabelsOpen(true)}>Labels</button>}
               </>
             )}
             <button className="export-btn" onClick={handleExport}>Export JSON</button>
@@ -407,45 +424,58 @@ export default function Board({ canEdit }: Props) {
           </div>
         ) : (
           <>
-            {projectLabels.length > 0 && (
-              <div className="label-filter" role="group" aria-label="Filter by label">
-                <span className="label-filter-title">Filter</span>
-                {projectLabels.map(label => {
-                  const active = activeFilter.includes(label.id);
-                  return (
-                    <button
-                      key={label.id}
-                      className={`label-filter-chip${active ? ' active' : ''}`}
-                      style={{ '--chip-color': label.color } as React.CSSProperties}
-                      aria-pressed={active}
-                      onClick={() => toggleLabelFilter(label.id)}
-                    >
-                      {label.name}
+            <div className="filter-bar">
+              <input
+                type="search"
+                className="search-input"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Escape') setSearch(''); }}
+                placeholder="Search all projects"
+                aria-label="Search ticket titles and descriptions in all projects"
+              />
+              {filterLabels.length > 0 && (
+                <div className="label-filter" role="group" aria-label="Filter by label">
+                  <span className="label-filter-title">Filter</span>
+                  {filterLabels.map(label => {
+                    const active = activeFilter.includes(label.id);
+                    return (
+                      <button
+                        key={label.id}
+                        className={`label-filter-chip${active ? ' active' : ''}`}
+                        style={{ '--chip-color': label.color } as React.CSSProperties}
+                        aria-pressed={active}
+                        onClick={() => toggleLabelFilter(label.id)}
+                      >
+                        {label.name}
+                        {/* Two projects can each have a label of the same name. */}
+                        {filterLabels.some(l => l !== label && l.name === label.name) && ` · ${projectName(label.projectId)}`}
+                      </button>
+                    );
+                  })}
+                  {activeFilter.length > 0 && (
+                    <button className="label-filter-clear" onClick={() => setLabelFilter([])}>
+                      Clear
                     </button>
-                  );
-                })}
-                {activeFilter.length > 0 && (
-                  <button className="label-filter-clear" onClick={() => setLabelFilter([])}>
-                    Clear
-                  </button>
-                )}
-              </div>
-            )}
+                  )}
+                </div>
+              )}
+            </div>
             <div className="board-header">
               {STATUSES.map(s => (
                 <div key={s.id} className="col-status">
                   {s.label}
                   <span className="col-count">
-                    {projectTickets.filter(t => t.status === s.id).length}
+                    {shownTickets.filter(t => t.status === s.id).length}
                   </span>
                 </div>
               ))}
             </div>
 
             <div className="board-body">
-              {activeFilter.length > 0 && projectTickets.length === 0 ? (
+              {(searching || activeFilter.length > 0) && shownTickets.length === 0 ? (
                 <div className="empty-board">
-                  <p>No tickets match the selected labels.</p>
+                  <p>No tickets match {!searching ? 'the selected labels' : activeFilter.length > 0 ? 'your search and the selected labels' : 'your search'}.</p>
                 </div>
               ) : (
                 sections.map(({ section, tickets: sectionTickets }, index) => (
@@ -454,8 +484,9 @@ export default function Board({ canEdit }: Props) {
                     section={section}
                     index={index}
                     tickets={sectionTickets}
-                    headerless={groupBy === 'none'}
-                    canEdit={canEdit}
+                    headerless={ungrouped}
+                    // No adding from search results: a new ticket wouldn't match.
+                    canEdit={canEdit && !searching}
                     renderCard={renderCard}
                     onAddTicket={handleAddTicket}
                     onToggleCollapse={handleToggleCollapse}
@@ -463,7 +494,7 @@ export default function Board({ canEdit }: Props) {
                   />
                 ))
               )}
-              {canEdit && <div className="board-add-row">
+              {canEdit && !searching && <div className="board-add-row">
                 <div className="col-add">
                   <button className="add-ticket-btn" onClick={e => { e.stopPropagation(); setTagDialog({ kind: 'epic' }); }}>
                     + Add Epic
@@ -480,6 +511,7 @@ export default function Board({ canEdit }: Props) {
           <TicketCard
             ticket={activeTicket}
             labels={labelsOf(activeTicket)}
+            projectName={searching ? projectName(activeTicket.projectId) : undefined}
             isDragOverlay
           />
         )}
@@ -496,11 +528,11 @@ export default function Board({ canEdit }: Props) {
         <TicketDialog
           key={ticketDialog.id}
           ticket={ticketDialog}
-          labels={projectLabels}
-          epics={projectEpics}
+          labels={projectTags('label', ticketDialog.projectId)}
+          epics={projectTags('epic', ticketDialog.projectId)}
           onClose={() => setTicketDialog(null)}
           onSave={handleTicketSave}
-          onCreateLabel={name => createTag('label', name)}
+          onCreateLabel={name => createTag('label', name, undefined, ticketDialog.projectId)}
           onDelete={handleEditDelete}
           readOnly={!canEdit}
         />
@@ -509,7 +541,7 @@ export default function Board({ canEdit }: Props) {
       {labelsOpen && !tagDialog && (
         <ManageLabelsDialog
           labels={projectLabels}
-          tickets={projectTickets}
+          tickets={tickets.filter(t => t.projectId === activeProjectId)}
           onClose={() => setLabelsOpen(false)}
           onAdd={() => setTagDialog({ kind: 'label' })}
           onEdit={label => setTagDialog({ kind: 'label', tag: label })}
