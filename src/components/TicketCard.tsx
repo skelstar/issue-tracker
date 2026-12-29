@@ -11,6 +11,8 @@ interface Props {
   epic?: Tag;
   /** Shown only in search results, which mix projects. */
   projectName?: string;
+  /** e.g. DW-42. */
+  ticketKey?: string;
   isDragOverlay?: boolean;
   /** Labels currently used as a board filter, highlighted on the card. */
   activeLabelIds?: string[];
@@ -18,7 +20,7 @@ interface Props {
   onLabelClick?: (label: Tag) => void;
 }
 
-export default function TicketCard({ ticket, labels, epic, projectName, isDragOverlay = false, activeLabelIds = [], onEdit, onLabelClick }: Props) {
+export default function TicketCard({ ticket, labels, epic, projectName, ticketKey, isDragOverlay = false, activeLabelIds = [], onEdit, onLabelClick }: Props) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: ticket.id,
   });
@@ -44,6 +46,7 @@ export default function TicketCard({ ticket, labels, epic, projectName, isDragOv
       </div>
       <div className="ticket-footer">
         <div className="ticket-tags">
+          {ticketKey && <span className="ticket-key">{ticketKey}</span>}
           {labels.map(label => (
             <span
               key={label.id}

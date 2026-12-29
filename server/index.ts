@@ -87,6 +87,61 @@ function migrateTicketsToLabelIds(): void {
 migrateLabelsToProjects();
 migrateTicketsToLabelIds();
 
+// A ticket's key is its project's prefix and its number, e.g. DW-42. Numbers are given out per
+// project by the server and never reused; project.lastNumber remembers the highest one. Only the
+// number is stored on the ticket, so changing a project's prefix renames all its tickets' keys.
+const PREFIX_PATTERN = /^[A-Z][A-Z0-9]{0,5}$/;
+
+/** A prefix nothing else uses, from the name's initials: dot-watcher -> DW, Kraken -> KR. */
+function suggestPrefix(name: string, taken: Set<unknown>): string {
+  const words = name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  const initials = words.length > 1 ? words.map(w => w[0]).join('') : (words[0] ?? '').slice(0, 2);
+  const base = initials.replace(/^[0-9]+/, '').slice(0, 4) || 'P';
+  let prefix = base;
+  for (let i = 2; taken.has(prefix); i++) prefix = base + i;
+  return prefix;
+}
+
+/** Why this prefix can't be used by the project, or null when it can. */
+function prefixError(prefix: string, projects: Row[], projectId?: unknown): string | null {
+  if (!PREFIX_PATTERN.test(prefix)) return 'A prefix is 1 to 6 letters or digits, starting with a letter';
+  const owner = projects.find(p => p.prefix === prefix && p.id !== projectId);
+  return owner ? `${owner.name} already uses ${prefix}` : null;
+}
+
+/** The project's next ticket number. The caller writes the projects file. */
+function takeNumber(project: Row): number {
+  const number = ((project.lastNumber as number) ?? 0) + 1;
+  project.lastNumber = number;
+  return number;
+}
+
+// Gives projects without a prefix one, and numbers tickets without a number, oldest first.
+// Backs up both files before changing them.
+function migrateTicketNumbers(): void {
+  const projects = read<Row>(PROJECTS_FILE);
+  const tickets = read<Row>(TICKETS_FILE);
+  const unprefixed = projects.filter(p => !p.prefix);
+  const unnumbered = tickets
+    .filter(t => !t.number && projects.some(p => p.id === t.projectId))
+    .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+  if (unprefixed.length === 0 && unnumbered.length === 0) return;
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  fs.copyFileSync(PROJECTS_FILE, `${PROJECTS_FILE}.${stamp}.bak`);
+  fs.copyFileSync(TICKETS_FILE, `${TICKETS_FILE}.${stamp}.bak`);
+
+  for (const project of unprefixed) {
+    project.prefix = suggestPrefix(String(project.name ?? ''), new Set(projects.map(p => p.prefix)));
+  }
+  for (const ticket of unnumbered) ticket.number = takeNumber(projects.find(p => p.id === ticket.projectId)!);
+  write(PROJECTS_FILE, projects);
+  write(TICKETS_FILE, tickets);
+  console.log(`Numbered ${unnumbered.length} tickets; prefixed ${unprefixed.length} projects (backup suffix ${stamp}.bak)`);
+}
+
+migrateTicketNumbers();
+
 /** How a ticket refers to labels (many) or epics (one). */
 interface TicketRef {
   uses(ticket: Row, id: string): boolean;
@@ -111,10 +166,30 @@ app.get('/api/projects', (_req, res) => {
   res.json(read(PROJECTS_FILE));
 });
 
+// Body: { name, prefix? }. Without a prefix one is made from the name.
 app.post('/api/projects', (req, res) => {
-  const projects = read<Record<string, unknown>>(PROJECTS_FILE);
-  const project = { id: uuidv4(), ...req.body };
+  const projects = read<Row>(PROJECTS_FILE);
+  const name = String(req.body?.name ?? '').trim();
+  if (!name) { res.status(400).json({ error: 'name is required' }); return; }
+  const asked = String(req.body?.prefix ?? '').trim().toUpperCase();
+  const prefix = asked || suggestPrefix(name, new Set(projects.map(p => p.prefix)));
+  const error = prefixError(prefix, projects);
+  if (error) { res.status(400).json({ error }); return; }
+  const project = { id: uuidv4(), name, prefix, lastNumber: 0 };
   projects.push(project);
+  write(PROJECTS_FILE, projects);
+  res.json(project);
+});
+
+// Body: { prefix }.
+app.put('/api/projects/:id', (req, res) => {
+  const projects = read<Row>(PROJECTS_FILE);
+  const project = projects.find(p => p.id === req.params.id);
+  if (!project) { res.status(404).json({ error: 'Not found' }); return; }
+  const prefix = String(req.body?.prefix ?? '').trim().toUpperCase();
+  const error = prefixError(prefix, projects, project.id);
+  if (error) { res.status(400).json({ error }); return; }
+  project.prefix = prefix;
   write(PROJECTS_FILE, projects);
   res.json(project);
 });
@@ -186,25 +261,58 @@ function registerTagRoutes(route: string, file: string, ref: TicketRef): void {
 registerTagRoutes('/api/labels', LABELS_FILE, LABEL_REF);
 registerTagRoutes('/api/epics', EPICS_FILE, EPIC_REF);
 
+/** The ticket as the API returns it, with its key (DW-42) filled in. */
+function withKey(ticket: Row, projects: Row[]): Row {
+  const prefix = projects.find(p => p.id === ticket.projectId)?.prefix;
+  return prefix && ticket.number ? { ...ticket, key: `${prefix}-${ticket.number}` } : ticket;
+}
+
 app.get('/api/tickets', (_req, res) => {
-  res.json(read(TICKETS_FILE));
+  const projects = read<Row>(PROJECTS_FILE);
+  res.json(read<Row>(TICKETS_FILE).map(t => withKey(t, projects)));
 });
 
-app.post('/api/tickets', (req, res) => {
-  const tickets = read<Record<string, unknown>>(TICKETS_FILE);
-  const ticket = { id: uuidv4(), ...req.body };
-  tickets.push(ticket);
-  write(TICKETS_FILE, tickets);
+// By id, or by key in either case: /api/tickets/DW-42
+app.get('/api/tickets/:ref', (req, res) => {
+  const projects = read<Row>(PROJECTS_FILE);
+  const ref = req.params.ref.toUpperCase();
+  const ticket = read<Row>(TICKETS_FILE)
+    .map(t => withKey(t, projects))
+    .find(t => t.id === req.params.ref || t.key === ref);
+  if (!ticket) { res.status(404).json({ error: 'Not found' }); return; }
   res.json(ticket);
 });
 
+app.post('/api/tickets', (req, res) => {
+  const tickets = read<Row>(TICKETS_FILE);
+  const projects = read<Row>(PROJECTS_FILE);
+  const project = projects.find(p => p.id === req.body?.projectId);
+  if (!project) { res.status(400).json({ error: 'projectId must be an existing project' }); return; }
+  const { key: _key, ...body } = req.body;
+  const ticket = { ...body, id: uuidv4(), number: takeNumber(project) };
+  // The counter first: if the second write fails, a number is skipped rather than given out twice.
+  write(PROJECTS_FILE, projects);
+  tickets.push(ticket);
+  write(TICKETS_FILE, tickets);
+  res.json(withKey(ticket, projects));
+});
+
 app.put('/api/tickets/:id', (req, res) => {
-  const tickets = read<Record<string, unknown>>(TICKETS_FILE);
+  const tickets = read<Row>(TICKETS_FILE);
   const idx = tickets.findIndex(t => t.id === req.params.id);
   if (idx === -1) { res.status(404).json({ error: 'Not found' }); return; }
-  tickets[idx] = { ...tickets[idx], ...req.body };
+  const projects = read<Row>(PROJECTS_FILE);
+  const { id: _id, number: _number, key: _key, ...updates } = req.body ?? {};
+  // Moving to another project gives the ticket that project's next number.
+  if (updates.projectId !== undefined && updates.projectId !== tickets[idx].projectId) {
+    const project = projects.find(p => p.id === updates.projectId);
+    if (!project) { res.status(400).json({ error: 'projectId must be an existing project' }); return; }
+    updates.number = takeNumber(project);
+    write(PROJECTS_FILE, projects);
+  }
+  tickets[idx] = { ...tickets[idx], ...updates };
   write(TICKETS_FILE, tickets);
-  res.json(tickets[idx]);
+  res.json(withKey(tickets[idx], projects));
 });
 
 app.delete('/api/tickets/:id', (req, res) => {

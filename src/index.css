@@ -1405,3 +1405,8 @@ body {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* Ticket numbers */
+.ticket-key { font-size: 11px; font-weight: 600; color: var(--text-muted); white-space: nowrap; align-self: center; }
+.dialog-ticket-key { margin-left: 8px; font-size: 13px; font-weight: 600; color: var(--text-muted); user-select: all; }
+.project-tab-input--prefix { width: 72px; text-transform: uppercase; }

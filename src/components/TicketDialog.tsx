@@ -61,6 +61,8 @@ export interface TicketDraft {
 interface Props {
   /** The ticket being edited. */
   ticket: Ticket;
+  /** e.g. DW-42. */
+  ticketKey?: string;
   labels: Tag[];
   epics: Tag[];
   onClose: () => void;
@@ -72,7 +74,7 @@ interface Props {
 }
 
 /** Edit a ticket, or just show it when read-only. */
-export default function TicketDialog({ ticket, labels, epics, onClose, onSave, onCreateLabel, onDelete, readOnly = false }: Props) {
+export default function TicketDialog({ ticket, ticketKey, labels, epics, onClose, onSave, onCreateLabel, onDelete, readOnly = false }: Props) {
   const savedTitle = ticket.title;
   const savedDescription = ticket.description ?? '';
   // Edits left unsaved when the dialog was last closed for this ticket.
@@ -189,7 +191,10 @@ export default function TicketDialog({ ticket, labels, epics, onClose, onSave, o
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog" onClick={e => e.stopPropagation()}>
         <div className="dialog-header">
-          <h2>{readOnly ? 'Ticket' : 'Edit Ticket'}</h2>
+          <h2>
+            {readOnly ? 'Ticket' : 'Edit Ticket'}
+            {ticketKey && <span className="dialog-ticket-key">{ticketKey}</span>}
+          </h2>
           <button className="dialog-close" onClick={onClose} aria-label="Close">×</button>
         </div>
         <form onSubmit={handleSubmit}>

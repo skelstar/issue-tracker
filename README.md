@@ -1,5 +1,13 @@
 # issue-tracker
 
+## Ticket numbers
+
+Each ticket has a key such as `DW-42`: its project's prefix and a number. Numbers count up per
+project and are never reused. Set a project's prefix when adding it, or later with the **Prefix**
+button on its board; changing it renames all that project's keys.
+
+`GET /api/tickets/DW-42` returns one ticket.
+
 ## Sign-in
 
 Anyone can view the board. Changing it needs a "Sign in with Google" with an account listed in
