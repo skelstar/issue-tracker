@@ -15,8 +15,19 @@ export async function fetchProjects(): Promise<Project[]> {
   return json(await fetch(`${BASE}/projects`));
 }
 
-export async function createProject(name: string): Promise<Project> {
-  return json(await fetch(`${BASE}/projects`, send('POST', { name })));
+/** Like json(), but a refusal throws the server's explanation, to show to the user. */
+async function jsonOrReason<T>(r: Response): Promise<T> {
+  if (r.status === 400) throw new Error((await r.json()).error);
+  return json(r);
+}
+
+/** A blank prefix lets the server make one from the name. */
+export async function createProject(name: string, prefix: string): Promise<Project> {
+  return jsonOrReason(await fetch(`${BASE}/projects`, send('POST', { name, prefix })));
+}
+
+export async function updateProjectPrefix(id: string, prefix: string): Promise<Project> {
+  return jsonOrReason(await fetch(`${BASE}/projects/${id}`, send('PUT', { prefix })));
 }
 
 // Labels and epics share one API shape.

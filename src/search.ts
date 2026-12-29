@@ -20,9 +20,15 @@ export function searchTerms(query: string): string[] {
     .filter(Boolean);
 }
 
-/** Whether every term appears somewhere in the ticket's title or description. */
-export function ticketMatches(ticket: Ticket, terms: string[]): boolean {
+// A term that looks like a ticket key.
+const KEY_TERM = /^[a-z][a-z0-9]{0,5}-\d+$/;
+
+/** Whether every term appears somewhere in the ticket's title or description, or is its key. */
+export function ticketMatches(ticket: Ticket, terms: string[], key?: string): boolean {
   // Title and description are searched apart, so a phrase can't run from one into the other.
   const fields = [ticket.title, (ticket.description ?? '').replace(MARKDOWN_LINK, '$1')].map(normalise);
-  return terms.every(term => fields.some(field => field.includes(term)));
+  // A key matches whole, so that DW-4 doesn't also find DW-42.
+  return terms.every(term =>
+    (KEY_TERM.test(term) && term === key?.toLowerCase()) || fields.some(field => field.includes(term))
+  );
 }

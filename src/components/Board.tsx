@@ -12,7 +12,7 @@ import {
   type CollisionDetection,
 } from '@dnd-kit/core';
 import type { Ticket, Tag, TagKind, Project, Status } from '../types';
-import { STATUSES, nextTagColor, retagTicket, ticketUsesTag } from '../types';
+import { STATUSES, nextTagColor, retagTicket, ticketKey, ticketUsesTag } from '../types';
 import * as api from '../api/client';
 import { searchTerms, ticketMatches } from '../search';
 import Swimlane, { SwimlaneHeader, LANE_DRAG_PREFIX, LANE_DROP_PREFIX, type Section, type CellDropData } from './Swimlane';
@@ -21,6 +21,7 @@ import TicketDialog, { clearTicketDraft, type TicketDraft } from './TicketDialog
 import TagDialog from './TagDialog';
 import ManageLabelsDialog from './ManageLabelsDialog';
 import DeleteConfirmDialog from './DeleteConfirmDialog';
+import PrefixDialog from './PrefixDialog';
 import { NEW_TAG, type TagChoice } from './TagPicker';
 
 // Lane drags may only land on lanes, ticket drags only on cells.
@@ -76,6 +77,9 @@ export default function Board({ canEdit }: Props) {
   const [loading, setLoading] = useState(true);
   const [addingProject, setAddingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectPrefix, setNewProjectPrefix] = useState('');
+  const [newProjectError, setNewProjectError] = useState('');
+  const [prefixOpen, setPrefixOpen] = useState(false);
   const newProjectInputRef = useRef<HTMLInputElement>(null);
 
   const sensors = useSensors(
@@ -99,14 +103,18 @@ export default function Board({ canEdit }: Props) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        setAddingProject(false);
-        setNewProjectName('');
-      }
+      if (e.key === 'Escape') closeNewProject();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  function closeNewProject() {
+    setAddingProject(false);
+    setNewProjectName('');
+    setNewProjectPrefix('');
+    setNewProjectError('');
+  }
 
   function toggleLabelFilter(id: string) {
     setLabelFilter(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
@@ -129,7 +137,7 @@ export default function Board({ canEdit }: Props) {
   const shownTickets = tickets.filter(t =>
     (searching || t.projectId === activeProjectId) &&
     (activeFilter.length === 0 || activeFilter.some(id => t.labelIds?.includes(id))) &&
-    ticketMatches(t, terms)
+    ticketMatches(t, terms, ticketKey(t, projects))
   );
   const projectEpics = epics.filter(e => e.projectId === activeProjectId);
   // A ticket's labels, in the project's label order (ignoring any that no longer exist).
@@ -306,6 +314,7 @@ export default function Board({ canEdit }: Props) {
   function handleExport() {
     const data = tickets.map(t => ({
       ...t,
+      key: ticketKey(t, projects),
       labelNames: labelsOf(t).map(l => l.name),
       epicName: epics.find(e => e.id === t.epicId)?.name,
       projectName: projects.find(p => p.id === t.projectId)?.name,
@@ -321,12 +330,24 @@ export default function Board({ canEdit }: Props) {
 
   async function handleCreateProject() {
     const name = newProjectName.trim();
-    if (!name) { setAddingProject(false); return; }
-    const project = await api.createProject(name);
+    if (!name) { closeNewProject(); return; }
+    let project: Project;
+    try {
+      project = await api.createProject(name, newProjectPrefix.trim());
+    } catch (err) {
+      setNewProjectError(err instanceof Error ? err.message : 'Couldn’t add the project');
+      return;
+    }
     setProjects(prev => [...prev, project]);
     setActiveProjectId(project.id);
-    setNewProjectName('');
-    setAddingProject(false);
+    closeNewProject();
+  }
+
+  async function handlePrefixSave(prefix: string) {
+    if (!activeProjectId) return;
+    const project = await api.updateProjectPrefix(activeProjectId, prefix);
+    setProjects(prev => prev.map(p => (p.id === project.id ? project : p)));
+    setPrefixOpen(false);
   }
 
   function renderCard(ticket: Ticket) {
@@ -334,6 +355,7 @@ export default function Board({ canEdit }: Props) {
       <TicketCard
         key={ticket.id}
         ticket={ticket}
+        ticketKey={ticketKey(ticket, projects)}
         labels={labelsOf(ticket)}
         epic={ungrouped && ticket.epicId ? epicsById.get(ticket.epicId) : undefined}
         projectName={searching ? projectName(ticket.projectId) : undefined}
@@ -348,6 +370,7 @@ export default function Board({ canEdit }: Props) {
     return <div className="loading">Loading…</div>;
   }
 
+  const activeProject = projects.find(p => p.id === activeProjectId);
   const tagDialogCount = tagDialog?.tag
     ? tickets.filter(t => ticketUsesTag(t, tagDialog.kind, tagDialog.tag!.id)).length
     : 0;
@@ -385,8 +408,17 @@ export default function Board({ canEdit }: Props) {
                 onChange={e => setNewProjectName(e.target.value)}
                 placeholder="Project name"
               />
+              <input
+                className="project-tab-input project-tab-input--prefix"
+                value={newProjectPrefix}
+                onChange={e => { setNewProjectPrefix(e.target.value.toUpperCase()); setNewProjectError(''); }}
+                maxLength={6}
+                placeholder="Prefix"
+                aria-label="Ticket prefix (optional)"
+              />
               <button type="submit" className="project-tab-confirm">✓</button>
-              <button type="button" className="project-tab-cancel" onClick={() => { setAddingProject(false); setNewProjectName(''); }}>✕</button>
+              <button type="button" className="project-tab-cancel" onClick={closeNewProject}>✕</button>
+              {newProjectError && <span className="form-error" role="alert">{newProjectError}</span>}
             </form>
           ) : (
             <button className="project-tab-add" onClick={() => setAddingProject(true)}>
@@ -411,6 +443,9 @@ export default function Board({ canEdit }: Props) {
                   ))}
                 </div>}
                 {canEdit && !searching && <button className="export-btn" onClick={() => setLabelsOpen(true)}>Labels</button>}
+                {canEdit && !searching && activeProject && (
+                  <button className="export-btn" onClick={() => setPrefixOpen(true)}>Prefix: {activeProject.prefix}</button>
+                )}
               </>
             )}
             <button className="export-btn" onClick={handleExport}>Export JSON</button>
@@ -510,6 +545,7 @@ export default function Board({ canEdit }: Props) {
         {activeTicket && (
           <TicketCard
             ticket={activeTicket}
+            ticketKey={ticketKey(activeTicket, projects)}
             labels={labelsOf(activeTicket)}
             projectName={searching ? projectName(activeTicket.projectId) : undefined}
             isDragOverlay
@@ -528,6 +564,7 @@ export default function Board({ canEdit }: Props) {
         <TicketDialog
           key={ticketDialog.id}
           ticket={ticketDialog}
+          ticketKey={ticketKey(ticketDialog, projects)}
           labels={projectTags('label', ticketDialog.projectId)}
           epics={projectTags('epic', ticketDialog.projectId)}
           onClose={() => setTicketDialog(null)}
@@ -558,6 +595,10 @@ export default function Board({ canEdit }: Props) {
           onSave={handleTagSave}
           onDelete={handleTagDelete}
         />
+      )}
+
+      {prefixOpen && activeProject && (
+        <PrefixDialog project={activeProject} onClose={() => setPrefixOpen(false)} onSave={handlePrefixSave} />
       )}
 
       {ticketToDelete && (

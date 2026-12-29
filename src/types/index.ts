@@ -33,6 +33,14 @@ export const TAG_NOUN: Record<TagKind, string> = { label: 'label', epic: 'epic' 
 export interface Project {
   id: string;
   name: string;
+  /** Starts each of its ticket keys, e.g. DW in DW-42. */
+  prefix: string;
+}
+
+/** e.g. DW-42. Worked out here so a changed prefix shows at once. */
+export function ticketKey(ticket: Ticket, projects: Project[]): string | undefined {
+  const prefix = projects.find(p => p.id === ticket.projectId)?.prefix;
+  return prefix && ticket.number ? `${prefix}-${ticket.number}` : undefined;
 }
 
 export type Priority = 1 | 2 | 3;
@@ -59,6 +67,8 @@ export const TICKET_TYPES: { value: TicketType; label: string }[] = [
 
 export interface Ticket {
   id: string;
+  /** Unique within its project, given by the server. */
+  number?: number;
   title: string;
   description?: string;
   labelIds: string[];
